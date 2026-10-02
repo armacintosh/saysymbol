@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#101426" />
+<title>SaySymbol — talk with symbols</title>
+<link rel="stylesheet" href="/styles.css" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>" />
+</head>
+<body>
+<div id="app">
+  <!-- Sentence strip -->
+  <header class="strip" aria-label="Sentence">
+    <button id="speak" class="strip-btn speak" title="Speak sentence" aria-label="Speak sentence">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 2.2v2.1c3.4.9 6 4 6 7.7s-2.6 6.8-6 7.7v2.1c4.6-1 8-5 8-9.8s-3.4-8.8-8-9.8z"/></svg>
+    </button>
+    <div id="sentence" class="sentence" role="log" aria-live="polite" tabindex="0">
+      <span class="sentence-empty">Tap symbols to build a sentence…</span>
+    </div>
+    <button id="backspace" class="strip-btn" title="Remove last word" aria-label="Remove last word">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 3H7L0 12l7 9h15a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-3.7 12.3-1.4 1.4L14 13.4l-2.9 2.9-1.4-1.4 2.9-2.9-2.9-2.9 1.4-1.4 2.9 2.9 2.9-2.9 1.4 1.4-2.9 2.9 2.9 2.9z"/></svg>
+    </button>
+    <button id="clear" class="strip-btn" title="Clear sentence" aria-label="Clear sentence">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+    </button>
+  </header>
+
+  <!-- Board toolbar -->
+  <nav class="toolbar">
+    <button id="back" class="tool" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg>
+      <span>Back</span>
+    </button>
+    <h1 id="board-name" class="board-name">Home</h1>
+    <div class="spacer"></div>
+    <button id="edit-toggle" class="tool">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+      <span>Edit</span>
+    </button>
+    <button id="settings-open" class="tool">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.1 12.9a7.5 7.5 0 0 0 0-1.8l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.6-.9l-.4-2.6H10.3l-.4 2.6c-.6.2-1.1.5-1.6.9l-2.4-1-2 3.4 2 1.6a7.5 7.5 0 0 0 0 1.8l-2 1.6 2 3.4 2.4-1c.5.4 1 .7 1.6.9l.4 2.6h3.4l.4-2.6c.6-.2 1.1-.5 1.6-.9l2.4 1 2-3.4-2-1.6zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
+      <span>Settings</span>
+    </button>
+  </nav>
+
+  <main id="board" class="board" aria-label="Symbol board"></main>
+
+  <div id="edit-banner" class="edit-banner" hidden>
+    Edit mode — tap a tile to change it, or drag to reorder.
+    <button id="edit-done" class="pill">Done</button>
+  </div>
+</div>
+
+<!-- Tile editor dialog -->
+<dialog id="tile-dialog" class="sheet">
+  <form method="dialog" id="tile-form">
+    <h2 id="tile-dialog-title">New tile</h2>
+    <div class="field-row">
+      <label class="field">
+        <span>Word on tile</span>
+        <input id="tile-label" required autocomplete="off" placeholder="e.g. water" />
+      </label>
+      <label class="field">
+        <span>Says out loud</span>
+        <input id="tile-speak" autocomplete="off" placeholder="same as the word" />
+      </label>
+    </div>
+    <div class="field">
+      <span>Colour</span>
+      <div id="color-picker" class="colors"></div>
+    </div>
+    <label class="field checkbox">
+      <input type="checkbox" id="tile-isfolder" />
+      <span>This tile opens a folder of more symbols</span>
+    </label>
+    <div class="field">
+      <span id="search-label">Symbol — search The Noun Project</span>
+      <div class="search-row">
+        <input id="symbol-query" autocomplete="off" placeholder="Search symbols…" />
+        <button type="button" id="symbol-search" class="pill primary">Search</button>
+      </div>
+      <div id="symbol-results" class="results"><p class="hint">Search to pick a picture for this tile.</p></div>
+    </div>
+    <footer class="sheet-actions">
+      <button type="button" id="tile-delete" class="pill danger">Delete tile</button>
+      <div class="spacer"></div>
+      <button type="button" id="tile-cancel" class="pill">Cancel</button>
+      <button type="submit" class="pill primary">Save tile</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Settings dialog -->
+<dialog id="settings-dialog" class="sheet">
+  <form method="dialog">
+    <h2>Settings</h2>
+    <label class="field">
+      <span>Voice</span>
+      <select id="set-voice"></select>
+    </label>
+    <label class="field">
+      <span>Speaking speed — <output id="rate-out">1.0</output>×</span>
+      <input type="range" id="set-rate" min="0.5" max="1.6" step="0.05" value="1" />
+    </label>
+    <label class="field">
+      <span>Pitch — <output id="pitch-out">1.0</output></span>
+      <input type="range" id="set-pitch" min="0.6" max="1.6" step="0.05" value="1" />
+    </label>
+    <label class="field">
+      <span>Tile size — <output id="size-out">Medium</output></span>
+      <input type="range" id="set-size" min="90" max="200" step="10" value="130" />
+    </label>
+    <label class="field checkbox"><input type="checkbox" id="set-speak-tap" checked /><span>Speak each word as it is tapped</span></label>
+    <label class="field checkbox"><input type="checkbox" id="set-auto-speak" /><span>Speak the whole sentence automatically after 2s of no taps</span></label>
+    <label class="field checkbox"><input type="checkbox" id="set-hold" /><span>Hold-to-select (0.5s) — avoids accidental taps</span></label>
+    <label class="field checkbox"><input type="checkbox" id="set-labels" checked /><span>Show words under symbols</span></label>
+    <footer class="sheet-actions">
+      <button type="button" id="export" class="pill">Export boards</button>
+      <button type="button" id="import" class="pill">Import</button>
+      <button type="button" id="reset" class="pill danger">Reset to defaults</button>
+      <div class="spacer"></div>
+      <button type="submit" class="pill primary">Done</button>
+    </footer>
+    <p class="credit" id="provider-credit"></p>
+  </form>
+</dialog>
+
+<input type="file" id="import-file" accept="application/json" hidden />
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>
