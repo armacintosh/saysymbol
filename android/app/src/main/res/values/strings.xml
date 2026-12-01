@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SaySymbol</string>
+    <string name="title_activity_main">SaySymbol</string>
+    <string name="package_name">com.groundedscientific.saysymbol</string>
+    <string name="custom_url_scheme">com.groundedscientific.saysymbol</string>
+</resources>
