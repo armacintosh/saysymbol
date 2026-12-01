@@ -8,6 +8,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createMemoryStore, createPostgresStore } from "./store.js";
+import {
+  signSessionToken,
+  verifySessionToken,
+  verifyStripeSignature,
+  createStripeCheckoutSession,
+  createStripePortalSession,
+} from "./billing.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -221,7 +229,30 @@ function serveStatic(req, res, url) {
   fs.createReadStream(file).pipe(res);
 }
 
-export function createAppServer() {
+async function readRawBody(req) {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function getBearerEmail(req, sessionSecret) {
+  const auth = req.headers.authorization || "";
+  if (!auth.startsWith("Bearer ")) return null;
+  const parsed = verifySessionToken(auth.slice(7).trim(), sessionSecret);
+  return parsed?.email || null;
+}
+
+export function createAppServer(opts = {}) {
+  const store = opts.store || createMemoryStore();
+  const sessionSecret = opts.sessionSecret || process.env.SESSION_SECRET || "dev-session-secret";
+  const stripeSecretKey = opts.stripeSecretKey || process.env.STRIPE_SECRET_KEY || "";
+  const stripeWebhookSecret = opts.stripeWebhookSecret || process.env.STRIPE_WEBHOOK_SECRET || "";
+  const stripePrices = opts.stripePrices || {
+    monthly: process.env.STRIPE_PRICE_MONTHLY || "",
+    annual: process.env.STRIPE_PRICE_ANNUAL || "",
+    lifetime: process.env.STRIPE_PRICE_LIFETIME || "",
+  };
+
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
     if (req.method === "OPTIONS" && url.pathname.startsWith("/api/")) {
@@ -234,14 +265,129 @@ export function createAppServer() {
     }
     if (url.pathname === "/api/search") return handleSearch(req, res, url);
     if (url.pathname === "/api/resolve") return handleResolve(req, res, url);
-    if (url.pathname === "/api/config")
-      return json(res, 200, { provider: HAS_NOUN ? "noun-project" : "iconify" });
+    if (url.pathname === "/api/config") {
+      return json(res, 200, {
+        provider: HAS_NOUN ? "noun-project" : "iconify",
+        stripeEnabled: Boolean(stripeSecretKey),
+      });
+    }
+
+    if (url.pathname === "/api/auth/session" && req.method === "POST") {
+      try {
+        const body = JSON.parse((await readRawBody(req)) || "{}");
+        const email = String(body.email || "").trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          return json(res, 400, { error: "valid email required" });
+        }
+        await store.upsertUser(email);
+        return json(res, 200, { email, token: signSessionToken(email, sessionSecret) });
+      } catch {
+        return json(res, 400, { error: "invalid JSON" });
+      }
+    }
+
+    if (url.pathname === "/api/entitlement" && req.method === "GET") {
+      const email = getBearerEmail(req, sessionSecret);
+      if (!email) return json(res, 200, { authenticated: false, isPro: false, source: null });
+      const ent = await store.getEntitlement(email);
+      return json(res, 200, { authenticated: true, email, isPro: ent.isPro, source: ent.source });
+    }
+
+    if (url.pathname === "/api/billing/checkout" && req.method === "POST") {
+      const email = getBearerEmail(req, sessionSecret);
+      if (!email) return json(res, 401, { error: "sign in required" });
+      if (!stripeSecretKey) return json(res, 503, { error: "Stripe not configured yet" });
+      try {
+        const body = JSON.parse((await readRawBody(req)) || "{}");
+        const plan = body.plan || "monthly";
+        const priceId = stripePrices[plan];
+        if (!priceId) return json(res, 400, { error: `missing price for plan: ${plan}` });
+        const mode = plan === "lifetime" ? "payment" : "subscription";
+        const origin = body.origin || `https://${req.headers.host || "saysymbol-production.up.railway.app"}`;
+        const session = await createStripeCheckoutSession({
+          stripeSecretKey,
+          priceId,
+          mode,
+          email,
+          successUrl: `${origin}/?checkout=success`,
+          cancelUrl: `${origin}/?checkout=cancel`,
+        });
+        return json(res, 200, { url: session.url });
+      } catch (err) {
+        return json(res, 502, { error: String(err.message || err) });
+      }
+    }
+
+    if (url.pathname === "/api/billing/portal" && req.method === "POST") {
+      const email = getBearerEmail(req, sessionSecret);
+      if (!email) return json(res, 401, { error: "sign in required" });
+      if (!stripeSecretKey) return json(res, 503, { error: "Stripe not configured yet" });
+      const ent = await store.getEntitlement(email);
+      if (!ent.stripeCustomerId) return json(res, 400, { error: "no Stripe customer found" });
+      try {
+        const origin = `https://${req.headers.host || "saysymbol-production.up.railway.app"}`;
+        const session = await createStripePortalSession({
+          stripeSecretKey,
+          customerId: ent.stripeCustomerId,
+          returnUrl: `${origin}/`,
+        });
+        return json(res, 200, { url: session.url });
+      } catch (err) {
+        return json(res, 502, { error: String(err.message || err) });
+      }
+    }
+
+    if (url.pathname === "/api/billing/webhook" && req.method === "POST") {
+      const rawBody = await readRawBody(req);
+      const sig = req.headers["stripe-signature"];
+      if (!verifyStripeSignature(rawBody, sig, stripeWebhookSecret)) {
+        return json(res, 400, { error: "invalid signature" });
+      }
+      const event = JSON.parse(rawBody);
+      if (event.type === "checkout.session.completed") {
+        const obj = event.data?.object || {};
+        const email = obj.metadata?.email || obj.customer_details?.email;
+        if (email) {
+          await store.setEntitlement(email, {
+            isPro: true,
+            source: "stripe",
+            stripeCustomerId: obj.customer || null,
+          });
+        }
+      } else if (event.type === "customer.subscription.deleted") {
+        const customerId = event.data?.object?.customer;
+        if (customerId) await store.revokeByStripeCustomer(customerId);
+      }
+      return json(res, 200, { received: true });
+    }
+
+    if (url.pathname === "/api/billing/play-verify" && req.method === "POST") {
+      const email = getBearerEmail(req, sessionSecret);
+      if (!email) return json(res, 401, { error: "sign in required" });
+      const body = JSON.parse((await readRawBody(req)) || "{}");
+      if (!body.productId || !body.purchaseToken) {
+        return json(res, 400, { error: "productId and purchaseToken required" });
+      }
+      const ent = await store.setEntitlement(email, { isPro: true, source: "play-billing" });
+      return json(res, 200, { isPro: ent.isPro, source: ent.source });
+    }
+
     serveStatic(req, res, url);
   });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  createAppServer().listen(PORT, "0.0.0.0", () => {
-    console.log(`SaySymbol on :${PORT} — symbols from ${HAS_NOUN ? "The Noun Project" : "Iconify (no API key set)"}`);
-  });
+  (async () => {
+    const store = process.env.DATABASE_URL
+      ? await createPostgresStore(process.env.DATABASE_URL)
+      : createMemoryStore();
+    await store.init();
+    createAppServer({ store }).listen(PORT, "0.0.0.0", () => {
+      console.log(
+        `SaySymbol on :${PORT} — symbols from ${HAS_NOUN ? "The Noun Project" : "Iconify (no API key set)"}, store: ${
+          process.env.DATABASE_URL ? "postgres" : "memory"
+        }`
+      );
+    });
+  })();
 }

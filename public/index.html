@@ -117,6 +117,13 @@
     <label class="field checkbox"><input type="checkbox" id="set-auto-speak" /><span>Speak the whole sentence automatically after 2s of no taps</span></label>
     <label class="field checkbox"><input type="checkbox" id="set-hold" /><span>Hold-to-select (0.5s) — avoids accidental taps</span></label>
     <label class="field checkbox"><input type="checkbox" id="set-labels" checked /><span>Show words under symbols</span></label>
+    <div class="field">
+      <span id="plan-status">Plan: Starter Voice (Free — 15 custom tiles)</span>
+      <div class="search-row">
+        <button type="button" id="open-upgrade" class="pill primary">Upgrade / Account</button>
+        <button type="button" id="manage-billing" class="pill" hidden>Manage billing</button>
+      </div>
+    </div>
     <footer class="sheet-actions">
       <button type="button" id="export" class="pill">Export boards</button>
       <button type="button" id="import" class="pill">Import</button>
@@ -130,6 +137,34 @@
 </dialog>
 
 <input type="file" id="import-file" accept="application/json" hidden />
+
+<!-- Upgrade / Account dialog -->
+<dialog id="upgrade-dialog" class="sheet">
+  <form method="dialog" id="upgrade-form">
+    <h2>Custom Voice Plus</h2>
+    <p id="upgrade-subtitle" class="hint">Unlock unlimited custom tiles across your devices.</p>
+    <label class="field">
+      <span>Account email (for receipts &amp; cross-device access)</span>
+      <div class="search-row">
+        <input type="email" id="auth-email" placeholder="you@example.com" autocomplete="email" />
+        <button type="button" id="auth-signin" class="pill">Save email</button>
+      </div>
+    </label>
+    <div id="upgrade-plans" class="field">
+      <span>Choose a plan</span>
+      <div class="sheet-actions">
+        <button type="button" class="pill primary" data-plan="monthly">$5.99 / mo</button>
+        <button type="button" class="pill primary" data-plan="annual">$49 / yr</button>
+        <button type="button" class="pill" data-plan="lifetime">$89 lifetime</button>
+      </div>
+    </div>
+    <footer class="sheet-actions">
+      <div class="spacer"></div>
+      <button type="button" id="upgrade-close" class="pill">Close</button>
+    </footer>
+  </form>
+</dialog>
+
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <script type="module" src="/app.js"></script>
