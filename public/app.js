@@ -1,7 +1,18 @@
 import { buildDefaultBoards, uid } from "/vocabulary.js";
 import { resolveApiBase, speakText } from "/runtime.js";
+import { canCreateCustomTile, chooseBillingChannel, FREE_CUSTOM_TILE_LIMIT } from "/entitlements.js";
 
 const API_BASE = resolveApiBase();
+const AUTH_STORE = "saysymbol:auth";
+
+let auth = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(AUTH_STORE)) || { email: "", token: "" };
+  } catch {
+    return { email: "", token: "" };
+  }
+})();
+let entitlement = { authenticated: false, isPro: false, source: null };
 
 /* --------------------------------- state --------------------------------- */
 
@@ -330,6 +341,13 @@ function renderColors() {
 }
 
 function openTileDialog(tile) {
+  if (!tile) {
+    const check = canCreateCustomTile(state.boards, entitlement.isPro);
+    if (!check.allowed) {
+      openUpgradeDialog(`You've used all ${FREE_CUSTOM_TILE_LIMIT} free custom tiles.`);
+      return;
+    }
+  }
   editingTile = tile;
   pickedSymbol = tile?.symbol || null;
   pickedColor = tile?.color || "blue";
@@ -410,7 +428,7 @@ $("#tile-form").addEventListener("submit", () => {
   if (editingTile) {
     Object.assign(editingTile, { label, speak: speakText, query, color: pickedColor, symbol: pickedSymbol });
   } else {
-    const tile = { id: uid(), label, speak: speakText, query, color: pickedColor, symbol: pickedSymbol };
+    const tile = { id: uid(), label, speak: speakText, query, color: pickedColor, symbol: pickedSymbol, custom: true };
     if ($("#tile-isfolder").checked) {
       const boardId = uid();
       state.boards[boardId] = { id: boardId, name: label, tiles: [] };
@@ -540,7 +558,118 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+/* ---------------------------- billing & account --------------------------- */
+
+const upgradeDialog = $("#upgrade-dialog");
+
+function updatePlanUI() {
+  const check = canCreateCustomTile(state.boards, entitlement.isPro);
+  $("#plan-status").textContent = entitlement.isPro
+    ? `Plan: Custom Voice Plus (${entitlement.source || "active"})`
+    : `Plan: Starter Voice (Free — ${check.used}/${FREE_CUSTOM_TILE_LIMIT} custom tiles)`;
+  $("#manage-billing").hidden = !(entitlement.isPro && entitlement.source === "stripe");
+  $("#auth-email").value = auth.email || "";
+}
+
+async function refreshEntitlement() {
+  try {
+    const headers = auth.token ? { Authorization: `Bearer ${auth.token}` } : {};
+    const res = await fetch(`${API_BASE}/api/entitlement`, { headers });
+    if (res.ok) entitlement = await res.json();
+  } catch {}
+  updatePlanUI();
+}
+
+function openUpgradeDialog(message) {
+  $("#upgrade-subtitle").textContent =
+    message || "Unlock unlimited custom tiles across your devices.";
+  updatePlanUI();
+  upgradeDialog.showModal();
+}
+
+async function ensureSession() {
+  const email = $("#auth-email").value.trim().toLowerCase();
+  if (!email) {
+    toast("Enter your email first.");
+    return false;
+  }
+  if (auth.email === email && auth.token) return true;
+  const res = await fetch(`${API_BASE}/api/auth/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    toast(data.error || "Could not save email.");
+    return false;
+  }
+  auth = { email: data.email, token: data.token };
+  localStorage.setItem(AUTH_STORE, JSON.stringify(auth));
+  await refreshEntitlement();
+  return true;
+}
+
+$("#open-upgrade").addEventListener("click", () => openUpgradeDialog());
+$("#upgrade-close").addEventListener("click", () => upgradeDialog.close());
+$("#auth-signin").addEventListener("click", async () => {
+  if (await ensureSession()) toast("Account email saved.");
+});
+
+$("#manage-billing").addEventListener("click", async () => {
+  if (!auth.token) return;
+  const res = await fetch(`${API_BASE}/api/billing/portal`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${auth.token}` },
+  });
+  const data = await res.json();
+  if (data.url) location.href = data.url;
+  else toast(data.error || "Billing portal unavailable.");
+});
+
+for (const btn of document.querySelectorAll("#upgrade-plans [data-plan]")) {
+  btn.addEventListener("click", async () => {
+    const plan = btn.dataset.plan;
+    if (!(await ensureSession())) return;
+    const channel = chooseBillingChannel();
+    if (channel === "play-billing") {
+      const purchases = globalThis.Capacitor?.Plugins?.Purchases;
+      if (!purchases) {
+        toast("Google Play Billing plugin not configured yet.");
+        return;
+      }
+      try {
+        const result = await purchases.purchaseProduct({ productIdentifier: `custom_voice_plus_${plan}` });
+        await fetch(`${API_BASE}/api/billing/play-verify`, {
+          method: "POST",
+          headers: { "content-type": "application/json", Authorization: `Bearer ${auth.token}` },
+          body: JSON.stringify({
+            productId: `custom_voice_plus_${plan}`,
+            purchaseToken: result?.transaction?.transactionIdentifier || "play-ok",
+          }),
+        });
+        await refreshEntitlement();
+        upgradeDialog.close();
+        toast("Custom Voice Plus unlocked!");
+      } catch (err) {
+        toast(err?.message || "Play purchase cancelled.");
+      }
+      return;
+    }
+
+    const res = await fetch(`${API_BASE}/api/billing/checkout`, {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${auth.token}` },
+      body: JSON.stringify({ plan, origin: location.origin }),
+    });
+    const data = await res.json();
+    if (data.url) location.href = data.url;
+    else toast(data.error || "Stripe checkout not configured yet.");
+  });
+}
+
 /* --------------------------------- start ---------------------------------- */
 
 render();
 resolveSymbols();
+refreshEntitlement();
