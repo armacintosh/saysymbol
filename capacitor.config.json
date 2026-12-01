@@ -1,0 +1,8 @@
+{
+  "appId": "com.groundedscientific.saysymbol",
+  "appName": "SaySymbol",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "https"
+  }
+}

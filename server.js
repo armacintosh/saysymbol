@@ -128,7 +128,13 @@ async function searchIconify(query, limit) {
 /* --------------------------------- routes -------------------------------- */
 
 const json = (res, code, body) => {
-  res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.writeHead(code, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-headers": "Content-Type, Authorization",
+  });
   res.end(JSON.stringify(body));
 };
 
@@ -215,15 +221,27 @@ function serveStatic(req, res, url) {
   fs.createReadStream(file).pipe(res);
 }
 
-http
-  .createServer(async (req, res) => {
+export function createAppServer() {
+  return http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    if (req.method === "OPTIONS" && url.pathname.startsWith("/api/")) {
+      res.writeHead(204, {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-headers": "Content-Type, Authorization",
+      });
+      return res.end();
+    }
     if (url.pathname === "/api/search") return handleSearch(req, res, url);
     if (url.pathname === "/api/resolve") return handleResolve(req, res, url);
     if (url.pathname === "/api/config")
       return json(res, 200, { provider: HAS_NOUN ? "noun-project" : "iconify" });
     serveStatic(req, res, url);
-  })
-  .listen(PORT, "0.0.0.0", () => {
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  createAppServer().listen(PORT, "0.0.0.0", () => {
     console.log(`SaySymbol on :${PORT} — symbols from ${HAS_NOUN ? "The Noun Project" : "Iconify (no API key set)"}`);
   });
+}

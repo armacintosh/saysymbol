@@ -1,4 +1,7 @@
 import { buildDefaultBoards, uid } from "/vocabulary.js";
+import { resolveApiBase, speakText } from "/runtime.js";
+
+const API_BASE = resolveApiBase();
 
 /* --------------------------------- state --------------------------------- */
 
@@ -46,7 +49,7 @@ function toast(msg) {
 /* ----------------------------- symbol fetching ---------------------------- */
 
 let provider = "iconify";
-fetch("/api/config")
+fetch(`${API_BASE}/api/config`)
   .then((r) => r.json())
   .then((c) => {
     provider = c.provider;
@@ -69,7 +72,7 @@ async function resolveSymbols() {
   for (let i = 0; i < words.length; i += 15) {
     const chunk = words.slice(i, i + 15);
     try {
-      const res = await fetch(`/api/resolve?words=${encodeURIComponent(chunk.join(","))}`);
+      const res = await fetch(`${API_BASE}/api/resolve?words=${encodeURIComponent(chunk.join(","))}`);
       const { symbols } = await res.json();
       let changed = false;
       for (const board of Object.values(state.boards))
@@ -106,10 +109,18 @@ if (synth) {
 }
 
 function speak(text) {
-  if (!text || !synth) return;
+  if (!text) return;
+  const v = voices.find((x) => x.voiceURI === state.settings.voice);
+  if (!synth) {
+    const btn = $("#speak");
+    btn.classList.add("speaking");
+    speakText(text, { rate: state.settings.rate, pitch: state.settings.pitch }).finally(() =>
+      btn.classList.remove("speaking")
+    );
+    return;
+  }
   synth.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  const v = voices.find((x) => x.voiceURI === state.settings.voice);
   if (v) u.voice = v;
   u.rate = state.settings.rate;
   u.pitch = state.settings.pitch;
@@ -365,7 +376,7 @@ async function runSearch() {
   $("#symbol-query").value = q;
   $("#symbol-results").innerHTML = '<p class="hint">Searching…</p>';
   try {
-    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=36`);
+    const res = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(q)}&limit=36`);
     const data = await res.json();
     showResults(data.results || [], pickedSymbol?.id);
   } catch {
